@@ -73,7 +73,10 @@ def condition_sentence(c: Dict[str, Any]) -> str:
         text = f"{c['field']} must stay {_value(c['value'])}"
     else:
         text = f"{c['field']} must stay {BOUND_WORDS[c['op']]} {_value(c['value'])}"
-    if "canonicalize" in c:
+    if "canonicalize" not in c:
+        if c["op"] == "==":   # bounds never canonicalise, so there is nothing to record
+            text += " (canonicalisation not recorded: older receipt)"
+    elif c["canonicalize"] != "identity":
         text += f" (compared in canonical form, via {c['canonicalize']})"
     if "converges_to" in c:
         text += f" (or already be {_value(c['converges_to'])}, the value this action writes)"
@@ -120,6 +123,9 @@ def _block(p: Dict[str, Any]) -> List[str]:
 
 
 def _diff_sentence(field: str, d: Dict[str, Any]) -> str:
+    if d.get("absent"):
+        # Deleted or renamed upstream: not the same as the field holding null.
+        return f"{field} is absent from the record (deleted or renamed); it was {_value(d['approved'])}"
     if "op" in d:
         # For a bound, "approved" is the limit, not an earlier value.
         return f"{field} is now {_value(d['current'])}, past its limit ({BOUND_WORDS[d['op']]} {_value(d['approved'])})"
@@ -136,7 +142,7 @@ def _proposal(a: Dict[str, Any]) -> str:
 
 def _value(v: Any) -> str:
     if v is None:
-        return "nothing"
+        return "null"
     if isinstance(v, str):
         return f'"{v}"'
     return str(v)
