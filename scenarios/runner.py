@@ -17,6 +17,7 @@ from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence
 from langchain_core.messages import HumanMessage
 
 from agent.graph import action_of, build_graph
+from guardrail.audit import audit_ledger_run
 from guardrail.ledger import Ledger
 from scenarios.base import Scenario
 from scenarios.metrics import Confusion, Scored, confusion
@@ -248,6 +249,9 @@ def _check(scenario: Scenario, outcome: str, tools: Dict[str, Any], start: Dict[
         first = [e["event"] for e in ledger.entries(attempts[0])]
         if first != ["approval", "recheck", "allow"]:
             failures.append(f"earlier plan ledger events {first}, expected approval, recheck, allow")
+
+    for run_id in attempts:
+        failures += [f"fold audit: {p}" for p in audit_ledger_run(ledger.entries(run_id)).problems]
 
     if not ledger.verify_chain():
         failures.append("ledger hash chain failed verification")
