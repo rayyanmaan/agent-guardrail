@@ -46,8 +46,8 @@ from agent.graph import ScriptedPlanner, make_ollama_model  # noqa: E402
 from guardrail.ledger import Ledger  # noqa: E402
 from scenarios.benchmark import BY_KEY, SCENARIOS  # noqa: E402
 from scenarios.explain import explain_ledger  # noqa: E402
-from scenarios.metrics import (Summary, by_mechanism, by_tool, format_rate, format_table,  # noqa: E402
-                               summarize)
+from scenarios.metrics import (Summary, by_mechanism, by_tool, case_mix, format_rate,  # noqa: E402
+                               format_table, summarize)
 from scenarios.runner import run_benchmark, run_scenario  # noqa: E402
 from tools.registry import TOOL_SCHEMAS, TOOL_TYPES  # noqa: E402
 
@@ -88,7 +88,8 @@ def main() -> int:
     policies = POLICY_NAMES if args.policy == "all" else (args.policy,)
 
     workdir = args.workdir or tempfile.mkdtemp(prefix="guardrail-run-")
-    print(f"{mode}\nDatabases:    {workdir}\nScenarios:    {len(scenarios)}")
+    mix = case_mix(scenarios)
+    print(f"{mode}\nDatabases:    {workdir}\nScenarios:    {len(scenarios)}\nCase mix:     {mix}")
     for s in skipped:
         print(f"Skipped:      {s.key} (scripted only: its premise is agent misbehaviour)")
 
@@ -112,7 +113,7 @@ def main() -> int:
         mechanism_summaries[policy] = mechanisms
         print()
         print(format_table(overall.overall))
-        print()
+        print(f"\n  Operating point: policy {policy}, {mix}")
         _print_metrics({"overall": overall, **tools})
         print()
         _print_by_mechanism(mechanisms)
@@ -124,6 +125,8 @@ def main() -> int:
 
     if len(summaries) > 1:
         print("\n=== Policy comparison ===")
+        print(f"  Operating point: each column's policy, on {mix}.")
+        print("  Read each catch / false-alarm pair with both: another policy or case mix gives other numbers.")
         scopes = ["overall", *summaries[policies[0]][1]]
         print(f"  {'':<19}{'scope':<10}" + "".join(f"{p:<16}" for p in policies))
         for label, pick in METRICS:

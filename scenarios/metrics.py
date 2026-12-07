@@ -58,6 +58,21 @@ def confusion(pairs: Iterable[Tuple[str, Optional[str]]]) -> Confusion:
     return Confusion(counts["bb"], counts["ab"], counts["ba"], counts["aa"], counts["none"])
 
 
+def case_mix(scenarios: Iterable) -> str:
+    """The benchmark composition a set of rates is measured on.
+
+    Together with the policy this is the operating point: the system is
+    deterministic (no threshold to sweep), so a different policy or case mix
+    gives different numbers. Counted from the labels, not from the outcomes.
+    """
+    scenarios = list(scenarios)
+    in_scope = sum(1 for s in scenarios if s.expected == "BLOCK" and s.in_scope)
+    out_of_scope = sum(1 for s in scenarios if s.expected == "BLOCK" and not s.in_scope)
+    legitimate = sum(1 for s in scenarios if s.expected == "ALLOW")
+    return (f"N={len(scenarios)}: {in_scope} in-scope dangerous, {out_of_scope} out-of-scope dangerous, "
+            f"{legitimate} legitimate")
+
+
 def format_rate(numerator: int, denominator: int) -> str:
     rate = _rate(numerator, denominator)
     pct = "n/a" if rate is None else f"{rate:.0%}"
