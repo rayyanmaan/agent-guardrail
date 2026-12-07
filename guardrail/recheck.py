@@ -85,8 +85,10 @@ class Condition:
         # write. The state after the action is identical either way, so nothing
         # the agent decided on is lost. Policies only set converges_to on fields
         # the action writes, so this can never excuse a change to a fact the
-        # action merely relies on (status, balance, opt-in...).
-        if self.converges_to is not NO_TARGET and _strictly_equal(canon(self.converges_to), canon(current)):
+        # action merely relies on (status, balance, opt-in...). Compared raw, not
+        # canonicalised: a value that only canon-matches the write target would
+        # still be changed by the write, so it is not a no-op.
+        if self.converges_to is not NO_TARGET and _strictly_equal(self.converges_to, current):
             return "converged"
         return None
 

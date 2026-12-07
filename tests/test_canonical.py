@@ -70,6 +70,20 @@ def test_convergence_only_to_the_exact_target():
     assert c.holds_as("Growth") is None   # plan has no canonicalizer: exact only
 
 
+def test_convergence_compares_the_write_target_raw_even_with_a_canonicalizer():
+    # The field moved from what the agent read to a value that only canon-matches
+    # what the action would write. Writing would still change it (case differs),
+    # so this is not a no-op and must register as a change, not as "converged".
+    c = Condition("recipient_email", "==", "old@acme.example", canonical_email,
+                  converges_to="new@acme.example")
+    assert c.holds_as("New@Acme.example") is None
+    verdict = evaluate([c], {"recipient_email": "New@Acme.example"})
+    assert verdict["changed"] is True and verdict["changed_fields"] == ["recipient_email"]
+    assert "accepted" not in verdict
+    # An exact match is still a genuine no-op.
+    assert c.holds_as("new@acme.example") == "converged"
+
+
 def test_bounds_cannot_canonicalize_or_converge():
     with pytest.raises(ValueError):
         Condition("seats", "<=", 20, converges_to=20)
