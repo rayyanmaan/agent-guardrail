@@ -18,8 +18,10 @@ An equality condition can also carry two narrow, opt-in exceptions (only the
 
 from __future__ import annotations
 
+import hashlib
+import inspect
 from dataclasses import dataclass
-from typing import Any, Callable, Dict, Iterable, List, Optional, TypedDict
+from typing import Any, Callable, Dict, Iterable, List, Optional, TypedDict, Union
 
 OPS = ("==", "<=", ">=")
 
@@ -34,6 +36,33 @@ class _NoTarget:
 
 
 NO_TARGET: Any = _NoTarget()   # converges_to for a field the action does not write
+
+
+class CannotRederive(ValueError):
+    """A receipt names a rule this code cannot reproduce exactly.
+
+    Raised instead of silently re-deriving an approval under different rules.
+    """
+
+
+# Canonicalizers that receipts can name, by function name. A receipt records the
+# name and rule_version(); re-deriving it needs the same name and version here.
+_CANONICALIZERS: Dict[str, Callable[[Any], Any]] = {}
+
+
+def register_canonicalizer(fn: Callable[[Any], Any]) -> Callable[[Any], Any]:
+    """Make a canonicalizer re-derivable from receipts. Usable as a decorator."""
+    _CANONICALIZERS[fn.__name__] = fn
+    return fn
+
+
+def rule_version(fn: Callable[[Any], Any]) -> str:
+    """A hash of the rule's source, so any edit to the rule gives a new version."""
+    try:
+        source = inspect.getsource(fn)
+    except (OSError, TypeError):   # built-ins have no Python source
+        source = f"{getattr(fn, '__module__', '')}.{getattr(fn, '__qualname__', repr(fn))}"
+    return hashlib.sha256(source.encode("utf-8")).hexdigest()[:16]
 
 
 class Verdict(TypedDict, total=False):
@@ -96,9 +125,31 @@ class Condition:
         d = {"field": self.field, "op": self.op, "value": self.value}
         if self.canonicalize is not identity:
             d["canonicalize"] = self.canonicalize.__name__
+            d["canonicalize_version"] = rule_version(self.canonicalize)
         if self.converges_to is not NO_TARGET:
             d["converges_to"] = self.converges_to
         return d
+
+    @classmethod
+    def from_dict(cls, d: Dict[str, Any]) -> "Condition":
+        """Rebuild a condition from a receipt (the output of to_dict).
+
+        Fails closed with CannotRederive if the receipt names a canonicalizer
+        that is not registered, or records a version (or none) that differs from
+        the registered rule's.
+        """
+        canon = identity
+        if "canonicalize" in d:
+            name = d["canonicalize"]
+            fn = _CANONICALIZERS.get(name)
+            if fn is None:
+                raise CannotRederive(f"cannot re-derive: canonicalizer {name!r} is not registered")
+            recorded, registered = d.get("canonicalize_version"), rule_version(fn)
+            if recorded != registered:
+                raise CannotRederive(f"cannot re-derive: receipt recorded {name!r} version {recorded!r}, "
+                                     f"registered version is {registered!r}")
+            canon = fn
+        return cls(d["field"], d["op"], d["value"], canon, d.get("converges_to", NO_TARGET))
 
 
 def take_snapshot(record: Dict[str, Any], dependency_fields: Iterable[str]) -> Dict[str, Any]:
@@ -112,12 +163,18 @@ def take_snapshot(record: Dict[str, Any], dependency_fields: Iterable[str]) -> D
     return {f: record[f] for f in fields}
 
 
-def evaluate(conditions: Iterable[Condition], current_record: Dict[str, Any]) -> Verdict:
+def evaluate(conditions: Iterable[Union[Condition, Dict[str, Any]]],
+             current_record: Dict[str, Any]) -> Verdict:
     """Check every approved condition against the current record.
 
     A dependency field that has disappeared from the current record counts as
     changed. Equality is strict on type: 5 and "5" are different values.
+
+    Conditions may also be receipts (to_dict output). They are re-derived first,
+    all of them before any is checked; a receipt whose rule version no longer
+    matches raises CannotRederive rather than being checked under new rules.
     """
+    conditions = [c if isinstance(c, Condition) else Condition.from_dict(c) for c in conditions]
     changed_fields: List[str] = []
     diffs: Dict[str, Dict[str, Any]] = {}
     accepted: Dict[str, Dict[str, Any]] = {}
