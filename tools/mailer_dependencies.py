@@ -14,7 +14,9 @@ from __future__ import annotations
 from typing import Any, Dict, Tuple
 
 from guardrail.policy import Dependency, Equality
+from guardrail.recheck import register_canonicalizer
 
+@register_canonicalizer
 def canonical_email(value: Any) -> Any:
     """Fold case and trim surrounding whitespace; nothing else.
 
