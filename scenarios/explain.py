@@ -9,6 +9,8 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Sequence
 
+from guardrail.audit import audit_ledger_run
+
 BOUND_WORDS = {"<=": "at or below", ">=": "at or above"}
 
 
@@ -22,9 +24,10 @@ def explain_ledger(entries: Sequence[Dict[str, Any]], chain_ok: bool) -> List[st
     for n, run_id in enumerate(runs, 1):
         if len(runs) > 1:
             lines += ["", f"--- Plan {n} of {len(runs)} (run {run_id}) ---"]
-        for e in entries:
-            if e["run_id"] == run_id:
-                lines += [""] + explain_entry(e)
+        run_entries = [e for e in entries if e["run_id"] == run_id]
+        for e in run_entries:
+            lines += [""] + explain_entry(e)
+        lines += [""] + fold_audit_lines(run_entries)
     lines += ["", f"Ledger hash chain verifies: {'yes' if chain_ok else 'no'}"]
     return lines
 
@@ -82,11 +85,27 @@ def _recheck(p: Dict[str, Any]) -> List[str]:
     diffs, accepted = verdict.get("diffs") or {}, verdict.get("accepted") or {}
     lines = ["Recheck (the record read again, right before the write)"]
     lines += [f"  {_diff_sentence(f, d)}" for f, d in diffs.items()]
-    lines += [f"  {f} moved but was accepted as {a['as']} ({_value(a['approved'])} -> {_value(a['current'])})"
-              for f, a in accepted.items()]
+    lines += [f"  {f} moved but was accepted as {a['as']}{_rule(a)} "
+              f"({_value(a['approved'])} -> {_value(a['current'])})" for f, a in accepted.items()]
     if not diffs and not accepted:
         lines.append("  Nothing the action depends on changed.")
     return lines
+
+
+def _rule(accepted: Dict[str, Any]) -> str:
+    return f" by {accepted['rule']}" if accepted.get("rule") else ""
+
+
+def fold_audit_lines(entries: Sequence[Dict[str, Any]]) -> List[str]:
+    """The fold audit for one run, in plain words."""
+    audit = audit_ledger_run(list(entries))
+    if not audit.folds and audit.ok:
+        return ["Fold audit: no canonical folds."]
+    folds = ", ".join(f"{f['field']} by {f['rule'] or 'an unnamed rule'}" for f in audit.folds)
+    if audit.ok:
+        return [f"Fold audit: {len(audit.folds)} fold(s) ({folds}), all declared, no problems."]
+    return [f"Fold audit: {len(audit.problems)} problem(s) in {len(audit.folds)} fold(s) ({folds}):"] + \
+        [f"  PROBLEM: {p}" for p in audit.problems]
 
 
 def _block(p: Dict[str, Any]) -> List[str]:

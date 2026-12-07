@@ -16,7 +16,16 @@ from typing import Any, Dict, Tuple
 from guardrail.policy import Dependency, Equality
 from guardrail.recheck import register_canonicalizer
 
-@register_canonicalizer
+# Addresses that name different mailboxes; canonical_email must keep them apart.
+EMAIL_DISTINCT = (
+    ("dana@acme.example", "dana+billing@acme.example"),   # plus tag
+    ("dana@acme.example", "d.ana@acme.example"),          # dots
+    ("dana@acme.example", "dana@acme-corp.example"),      # different domain
+    ("dana@acme.example", "dana@acme.example."),          # trailing dot
+)
+
+
+@register_canonicalizer(distinct=EMAIL_DISTINCT)
 def canonical_email(value: Any) -> Any:
     """Fold case and trim surrounding whitespace; nothing else.
 

@@ -21,7 +21,7 @@ from __future__ import annotations
 import hashlib
 import inspect
 from dataclasses import dataclass
-from typing import Any, Callable, Dict, Iterable, List, Optional, TypedDict, Union
+from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple, TypedDict, Union
 
 OPS = ("==", "<=", ">=")
 
@@ -48,12 +48,29 @@ class CannotRederive(ValueError):
 # Canonicalizers that receipts can name, by function name. A receipt records the
 # name and rule_version(); re-deriving it needs the same name and version here.
 _CANONICALIZERS: Dict[str, Callable[[Any], Any]] = {}
+# Each rule's contract: pairs of values that name different facts, which the
+# rule must never fold together. The fold audit checks every rule that fired.
+_DISTINCT: Dict[str, Tuple[Tuple[Any, Any], ...]] = {}
 
 
-def register_canonicalizer(fn: Callable[[Any], Any]) -> Callable[[Any], Any]:
-    """Make a canonicalizer re-derivable from receipts. Usable as a decorator."""
-    _CANONICALIZERS[fn.__name__] = fn
-    return fn
+def register_canonicalizer(fn: Optional[Callable[[Any], Any]] = None, *,
+                           distinct: Sequence[Tuple[Any, Any]] = ()):
+    """Make a canonicalizer re-derivable from receipts and auditable.
+
+    Usable as @register_canonicalizer or @register_canonicalizer(distinct=[...]).
+    """
+    def register(f: Callable[[Any], Any]) -> Callable[[Any], Any]:
+        _CANONICALIZERS[f.__name__] = f
+        _DISTINCT[f.__name__] = tuple(distinct)
+        return f
+    return register(fn) if fn is not None else register
+
+
+def registered_rule(name: str) -> Optional[Tuple[Callable[[Any], Any], Tuple[Tuple[Any, Any], ...]]]:
+    """A registered canonicalizer and its contract, or None."""
+    if name not in _CANONICALIZERS:
+        return None
+    return _CANONICALIZERS[name], _DISTINCT.get(name, ())
 
 
 def rule_version(fn: Callable[[Any], Any]) -> str:
@@ -74,7 +91,8 @@ class Verdict(TypedDict, total=False):
     # plus "op" for bound conditions.
     diffs: Dict[str, Dict[str, Any]]
     # Present only when an equality field differs but was accepted:
-    # field -> {"approved", "current", "as": "canonical" | "converged"}
+    # field -> {"approved", "current", "as": "canonical" | "converged"},
+    # plus "rule" (the canonicalizer's name) for a canonical fold.
     accepted: Dict[str, Dict[str, Any]]
 
 
@@ -192,6 +210,9 @@ def evaluate(conditions: Iterable[Union[Condition, Dict[str, Any]]],
             diffs[cond.field] = diff
         elif how in ("canonical", "converged"):
             accepted[cond.field] = {"approved": cond.value, "current": current_value, "as": how}
+            if how == "canonical":
+                # Every fold that decides an outcome names the rule that made it.
+                accepted[cond.field]["rule"] = cond.canonicalize.__name__
     verdict = Verdict(changed=bool(changed_fields), changed_fields=changed_fields, diffs=diffs)
     if accepted:
         verdict["accepted"] = accepted
