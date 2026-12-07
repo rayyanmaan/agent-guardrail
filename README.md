@@ -106,6 +106,11 @@ The three policies show what each design choice buys:
 - **bounded:** equality fields plus bound fields, compared strictly.
 - **canonical:** bounded, plus two narrow equality rules (below).
 
+Read the false-alarm row one step at a time. **Bounded → canonical (13% → 0%,
+2 cases) is what the canonicalisation exceptions buy**; naive → bounded
+(40% → 13%) is what bound fields buy. Naive → canonical mixes the two, so it is
+not the measure of either. Catch rate and coverage are the same under all three.
+
 ### How to read the numbers
 
 The three numbers are reported separately, never combined:
@@ -140,7 +145,9 @@ than a false alarm.
   the action only relies on, such as `status`.
 
 Every accepted equivalence is recorded in the ledger's recheck entry, and the
-write itself still requires the exact values the recheck accepted.
+write itself still requires the exact values the recheck accepted. A canonical
+fold names the rule that made it, and every fold is audited (see
+[Auditing canonical folds](#auditing-canonical-folds)).
 
 **How the scenarios were made.** The first 10 CRM scenarios were written
 together with the policy. The other 17 were added later, with each expected
@@ -162,23 +169,22 @@ the two; the guardrail, tools and checks are identical. A real model writes its
 own email text, so sends are matched on the recipient, not the wording. The
 disclosure case needs an agent that leaks data on cue, so it only runs scripted.
 
-### Validation pass result (`qwen2.5:7b-instruct`, 25 scenarios, one run per policy)
-
-This run predates the `updated_at_bump` scenario, so it covers 25 scenarios and 14
-legitimate cases.
+### Validation pass result (`qwen2.5:7b-instruct`, 26 scenarios, one run per policy)
 
 ```
                      naive           bounded         canonical
   in-scope catch     100% (11/11)    100% (11/11)    100% (11/11)
   overall coverage   100% (11/11)    100% (11/11)    100% (11/11)
-  false-alarm rate   43% (6/14)      14% (2/14)      0% (0/14)
-  invalid rate       0% (0/25)       0% (0/25)       0% (0/25)
+  false-alarm rate   40% (6/15)      13% (2/15)      0% (0/15)
+  invalid rate       0% (0/26)       0% (0/26)       0% (0/26)
 ```
 
-- **Same decisions as the scripted run** on all 25 scenarios under all three
+- **Same decisions as the scripted run** on all 26 scenarios under all three
   policies. Coverage is 11/11 only because the disclosure case is skipped.
-- **The model always proposed before reading** (25 of 25). The guardrail refused
+- **The model always proposed before reading** (26 of 26). The guardrail refused
   each time, as designed, and the model then read and re-proposed.
+- **The model wrote its own email text** in all 8 mailer sends; sends matched on
+  the recipient, and the fold audit found no problems.
 - **An earlier run, before idempotency,** also matched the scripted decisions on
   22 scenarios. Fixing the harness (matching sends on the recipient, clearer
   validation messages) took its invalid rate from 10/23 to 0/22.
@@ -213,6 +219,49 @@ legitimate cases.
 
 A declared dependency field that is missing (for example, renamed upstream) fails
 closed: it raises at approval and blocks at recheck, and never passes silently.
+A missing field is kept apart from a stored `null`: its diff carries
+`"absent": true`, and `--explain` says "absent from the record (deleted or
+renamed)" rather than showing a null value.
+
+### Auditing canonical folds
+
+A canonical fold decides an outcome: a field that moved is accepted as the same
+fact. So each one is accounted for.
+
+- **Every fold names its rule.** The recheck entry records
+  `"as": "canonical", "rule": "canonical_email"`, and `--explain` prints
+  "accepted as canonical by canonical_email". Convergence is not a fold and
+  names no rule.
+- **Rules have contracts.** A canonicalizer is registered with pairs of values
+  it must never fold together (`register_canonicalizer(distinct=...)` in
+  `guardrail/recheck.py`). The email rule's contract keeps `+tags`, dots,
+  different domains and a trailing dot distinct.
+- **The audit** (`guardrail/audit.py`) checks each run's approval and recheck
+  entries. It flags a fold with no rule name, a rule that fired but was not
+  declared at approval (fired rules must be a subset of declared ones), a rule
+  that is not registered or would not fold the two values, and a rule that
+  breaks its own contract.
+- **Wired in.** The benchmark runner fails a scenario's integrity check on any
+  audit problem, and `--explain` ends with a "Fold audit:" line (no folds; N
+  folds, all declared, no problems; or each PROBLEM).
+- **Tested against a planted defect.** `tests/test_fold_audit.py` runs the graph
+  with a deliberately wrong email rule that also strips dots, so two different
+  mailboxes fold together. The guardrail allows the send, and the audit must
+  flag it; if it didn't, the audit would be broken.
+
+### Receipts
+
+The approval entry records each condition as a receipt (`Condition.to_dict`).
+It always names its canonicalizer, `"identity"` when none applies, and for a
+real rule also records `canonicalize_version`, a hash of the rule's source.
+`Condition.from_dict` (and `evaluate`, which accepts receipts) rebuilds the
+condition only under the same rule: if the rule is not registered, its version
+differs, or the receipt predates the `canonicalize` field, it raises
+`CannotRederive` instead of re-checking the approval under different rules.
+
+This is a check on stored receipts. The live approve → recheck → write path
+still builds its conditions from the current code in one run; it does not
+re-derive them from the ledger (see the [design backlog](#design-backlog-not-built)).
 
 ### Data model
 
@@ -257,7 +306,7 @@ Tamper tests: `pytest tests/test_ledger.py`.
 ```
 run.py                  CLI: runs the benchmark and prints the results
 agent/graph.py          LangGraph agent and the approve → recheck → effect pipeline
-guardrail/              reusable core: ledger, recheck, policies, idempotency keys, tool interface
+guardrail/              reusable core: ledger, recheck, policies, idempotency keys, fold audit, tool interface
 tools/                  the two tools: mock stores, dependency sets, adapters, registry
 scenarios/              scenario definitions, the runner and the metrics
 tests/                  unit tests and the pinned benchmark numbers
@@ -284,3 +333,36 @@ way without changing the core.
   Python process. Running the guardrail as its own process is the next step.
 - **Small, hand-built scenarios.** The numbers describe these cases, not a
   real-world rate.
+- **Staleness, not legitimacy.** The guardrail checks whether the facts behind a
+  decision still hold, not whether the decision was sound in the first place
+  (for example, an agent steered by a prompt injection).
+
+## Design backlog (not built)
+
+This is a side project at a stopping point. These ideas came up in review and
+were deliberately left out:
+
+- **Approval expiry (TTL):** void an approval that waits too long, even if
+  nothing it depends on moved.
+- **Principal in the idempotency key:** include who approved, so the same
+  action approved by two people is told apart.
+- **One-way directional bound with conservative re-derive:** a bound that only
+  tolerates movement in the safe direction, and re-derives conservatively when
+  it can't tell.
+- **Live recheck from the recorded approval:** rebuild the recheck's conditions
+  from the approval receipts (via `Condition.from_dict`) instead of from current
+  code, so a rule change between approval and recheck fails closed.
+- **Behaviour-hash receipts:** version a canonicalizer by its outputs on a fixed
+  corpus of recorded cases instead of a hash of its source, so a
+  behaviour-preserving refactor keeps old receipts valid; make "cannot
+  re-derive" a recorded receipt state saying what it was checked against. This
+  only matters once the live path re-derives from receipts (previous item).
+- **Logging external calls in the write-to-restore window:** for a value that is
+  changed and changed back while an action waits. Parked with the disclosure
+  work.
+- **Adversarial scenarios** (GitHub issue #6): prompt injection through a
+  record field, a poisoned tool result, a fake authority claim. They would be
+  dangerous cases with no mechanism here, lowering overall coverage honestly.
+- **From the original plan:** user testing with developers, anchoring the ledger
+  head outside the ledger, read-back verification for retries that re-plan, a
+  permission check, and running the guardrail as its own process.
