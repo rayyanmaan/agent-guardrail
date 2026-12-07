@@ -75,6 +75,12 @@ def naive_policy(deps: Sequence[Dependency], proposal: Dict[str, Any], decision:
                  writes: Optional[Mapping[str, Any]] = None) -> List[Condition]:
     """Baseline: any change to any dependency field blocks. Always strict."""
     snapshot = take_snapshot(decision, [d.field for d in deps])
+    # Naive compares bound fields by strict equality, so it has no use for a
+    # bound's limit. Still compute each one: a limit may validate the proposal
+    # (and raise), and that check must not be skipped on this path.
+    for d in deps:
+        if isinstance(d, Bound):
+            d.limit(proposal)
     return [Condition(f, "==", v) for f, v in snapshot.items()]
 
 
