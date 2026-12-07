@@ -88,7 +88,8 @@ class Verdict(TypedDict, total=False):
     changed: bool
     changed_fields: List[str]
     # field -> {"approved": value or bound, "current": value at recheck}
-    # plus "op" for bound conditions.
+    # plus "op" for bound conditions, and "absent": True when the field is gone
+    # from the record (so "current": None then means absent, not a stored null).
     diffs: Dict[str, Dict[str, Any]]
     # Present only when an equality field differs but was accepted:
     # field -> {"approved", "current", "as": "canonical" | "converged"},
@@ -141,8 +142,10 @@ class Condition:
 
     def to_dict(self) -> Dict[str, Any]:
         d = {"field": self.field, "op": self.op, "value": self.value}
+        # Always recorded: "identity" means no canonicalisation applied, so a
+        # receipt without the key is one that predates it.
+        d["canonicalize"] = self.canonicalize.__name__
         if self.canonicalize is not identity:
-            d["canonicalize"] = self.canonicalize.__name__
             d["canonicalize_version"] = rule_version(self.canonicalize)
         if self.converges_to is not NO_TARGET:
             d["converges_to"] = self.converges_to
@@ -153,11 +156,15 @@ class Condition:
         """Rebuild a condition from a receipt (the output of to_dict).
 
         Fails closed with CannotRederive if the receipt names a canonicalizer
-        that is not registered, or records a version (or none) that differs from
-        the registered rule's.
+        that is not registered, records a version (or none) that differs from
+        the registered rule's, or predates the canonicalize field (so it cannot
+        say whether a rule applied).
         """
+        if "canonicalize" not in d:
+            raise CannotRederive(f"cannot re-derive: receipt for {d.get('field')!r} predates the "
+                                 f"canonicalize field, so it does not say whether a rule applied")
         canon = identity
-        if "canonicalize" in d:
+        if d["canonicalize"] != "identity":
             name = d["canonicalize"]
             fn = _CANONICALIZERS.get(name)
             if fn is None:
@@ -205,6 +212,8 @@ def evaluate(conditions: Iterable[Union[Condition, Dict[str, Any]]],
                 "approved": cond.value,
                 "current": None if current_value is _MISSING else current_value,
             }
+            if current_value is _MISSING:
+                diff["absent"] = True
             if cond.op != "==":
                 diff["op"] = cond.op
             diffs[cond.field] = diff

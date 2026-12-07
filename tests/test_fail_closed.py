@@ -36,7 +36,7 @@ def test_missing_equality_field_counts_as_changed():
     verdict = evaluate([Condition("status", "==", "active")], without(SEED, "status"))
     assert verdict["changed"] is True
     assert verdict["changed_fields"] == ["status"]
-    assert verdict["diffs"]["status"] == {"approved": "active", "current": None}
+    assert verdict["diffs"]["status"] == {"approved": "active", "current": None, "absent": True}
 
 
 def test_missing_bound_field_counts_as_changed():

@@ -34,7 +34,8 @@ class FoldAudit:
 
 def declared_rules(approval: Dict[str, Any]) -> List[str]:
     """Canonicalizers the approval declared, in condition order."""
-    return [c["canonicalize"] for c in approval.get("conditions", []) if "canonicalize" in c]
+    return [c["canonicalize"] for c in approval.get("conditions", [])
+            if c.get("canonicalize") not in (None, "identity")]
 
 
 def audit_folds(approval: Dict[str, Any], recheck: Dict[str, Any]) -> FoldAudit:
