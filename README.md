@@ -1,5 +1,12 @@
 # Sequence-aware agent guardrail
 
+> **Project status: stable, parked as of December 2026** (tagged `v0.1.0`).
+> It catches stale-fact and sequence failures: an action that goes through after
+> the facts it depended on changed, or a retry that fires an effect twice. It
+> does not judge whether a decision was legitimate in the first place (prompt
+> injection, poisoned tool results). Future work is collected in the
+> [design backlog](#design-backlog--future-work); none of it is scheduled.
+
 A local guardrail for AI agents that take irreversible actions. Right before an
 action takes effect, it checks two things:
 
@@ -98,8 +105,9 @@ dangerous, 1 out-of-scope dangerous, 15 legitimate.
 
 Each row reads "under policy P, on N=27 scenarios with this case mix: in-scope
 catch X, false alarm Y". **The policy and the case mix are the operating
-point.** The system is deterministic, so there is no threshold to sweep, but a
-different policy or a different mix of cases gives different numbers. Always
+point.** The system is deterministic, so there is no threshold to sweep: it
+publishes a point, not a curve. A different policy or a different mix of cases
+gives different numbers. Always
 read a catch / false-alarm pair together with both. `python run.py` prints the
 operating point above every set of rates.
 
@@ -281,7 +289,7 @@ differs, or the receipt predates the `canonicalize` field, it raises
 
 This is a check on stored receipts. The live approve → recheck → write path
 still builds its conditions from the current code in one run; it does not
-re-derive them from the ledger (see the [design backlog](#design-backlog-not-built)).
+re-derive them from the ledger (see the [design backlog](#design-backlog--future-work)).
 
 ### Data model
 
@@ -357,34 +365,100 @@ way without changing the core.
   decision still hold, not whether the decision was sound in the first place
   (for example, an agent steered by a prompt injection).
 
-## Design backlog (not built)
+## Design backlog / future work
 
-This is a side project at a stopping point. These ideas came up in review and
-were deliberately left out:
+Nothing here is built or scheduled. These are candidates, grouped by theme,
+each with its honest current status and where it came from. Most were raised by
+practitioners reviewing the design.
 
-- **Approval expiry (TTL):** void an approval that waits too long, even if
-  nothing it depends on moved.
-- **Principal in the idempotency key:** include who approved, so the same
-  action approved by two people is told apart.
-- **One-way directional bound with conservative re-derive** (QuanTradin's
-  rule): apply the action automatically when the change only shrinks it or
-  stays inside what was approved; send it back for fresh approval when the
-  change grows the size, flips the side or direction, or points at a different
-  target. Anything that can't be classified goes back for approval.
-- **Live recheck from the recorded approval:** rebuild the recheck's conditions
-  from the approval receipts (via `Condition.from_dict`) instead of from current
-  code, so a rule change between approval and recheck fails closed.
-- **Behaviour-hash receipts:** version a canonicalizer by its outputs on a fixed
-  corpus of recorded cases instead of a hash of its source, so a
-  behaviour-preserving refactor keeps old receipts valid; make "cannot
-  re-derive" a recorded receipt state saying what it was checked against. This
-  only matters once the live path re-derives from receipts (previous item).
-- **Logging external calls in the write-to-restore window:** for a value that is
-  changed and changed back while an action waits. Parked with the disclosure
-  work.
+### Approval lifetime
+
+- **Hard TTL on approvals.** Require re-approval once an approval is older than
+  a limit, even when the re-read passes, because some dependencies live outside
+  the record that gets re-read. *Status:* not built; nothing expires an
+  approval today. Raised independently three times, including by pdsminer and
+  virse_ai; the strongest candidate.
+- **Approval age in the decision output.** Show how long the approval waited in
+  `--explain`. *Status:* not built; the ledger already records the read time and
+  each entry's timestamp, so this is a display change (virse_ai).
+
+### Effects on external systems
+
+- **External-effect path (outbox).** Record the intent and the observed versions
+  in the ledger, make the downstream call with an idempotency key if the API
+  supports one, mark the effect complete only on confirmation, and never retry
+  on an old approval. *Status:* not built; both effects here are local SQLite
+  writes in the same transaction as their key (capitaharlock, memorysync,
+  virse_ai).
+- **Identity = intent only; snapshot as a precondition.** The idempotency key
+  should identify the intent alone, with the decision snapshot enforced as a
+  precondition rather than folded into the key: a read that moved must block,
+  not mint a new identity (Zealynx). *Status:* today the key does include the
+  snapshot (`guardrail/idempotency.py`); a moved read is still blocked by the
+  recheck, but this would make identity and freshness separate.
+- **Principal in the key.** The principal is the subject account the action
+  runs for, not the approver (Zealynx). *Status:* not built.
+
+### Bounds and canonicalisation
+
+- **One-way directional bound with conservative re-derive.** Apply the action
+  automatically when the change only shrinks it or stays inside what was
+  approved; send it back for fresh approval when the change grows the size,
+  flips the side or direction, or points at a different target (QuanTradin).
+  *Status:* not built; bounds today are fixed `<=` / `>=` limits.
+- **Rule-order sensitivity gate.** Build a field-to-rules map. If no field has
+  more than one fold, order can't matter (a one-time assert is enough). If any
+  field has more than one, order is a real dependency: the policy hash must
+  cover it and a reorder test belongs in the release gate (novai-max).
+  *Status:* not built; today each field has at most one canonicalizer, so order
+  can't matter yet.
+
+### Receipts and re-derivation
+
+- **Live recheck re-derives from the recorded approval.** Rebuild the recheck's
+  conditions from the approval receipts (`Condition.from_dict`) instead of from
+  current code, so a rule change between approval and recheck fails closed.
+  *Status:* not built; `from_dict` and `CannotRederive` exist but only stored
+  receipts use them.
+- **Behaviour-hash receipts and a first-class "cannot re-derive" state.**
+  Version a rule by its outputs on a fixed corpus of recorded cases instead of a
+  hash of its source, so a behaviour-preserving refactor keeps old receipts
+  valid; record which hash a receipt was issued under, so a fail-closed receipt
+  says what it was checked against (novai-max). *Status:* parked; only
+  meaningful once the previous item is built.
+
+### Detection beyond stale facts
+
+- **Transient-value escape.** A value changed and changed back while an action
+  waited (`status_net_zero`) passes, correctly, as a stale-fact check: keep the
+  net diff for that. To catch a transient value escaping, tag external calls
+  with the field's write id at call time, so the window check becomes a filter
+  (erarta-ai). *Status:* parked with the disclosure work.
+- **Disclosure by combination.** Two permitted reads combined into a leaking
+  effect. Needs information-flow tracking. *Status:* not built; the one
+  out-of-scope case in the benchmark.
 - **Adversarial scenarios** (GitHub issue #6): prompt injection through a
-  record field, a poisoned tool result, a fake authority claim. They would be
-  dangerous cases with no mechanism here, lowering overall coverage honestly.
-- **From the original plan:** user testing with developers, anchoring the ledger
-  head outside the ledger, read-back verification for retries that re-plan, a
-  permission check, and running the guardrail as its own process.
+  record field, a poisoned tool result, a fake authority claim. *Status:* not
+  built; they would be dangerous cases with no mechanism here, honestly lowering
+  overall coverage.
+- **Permission check.** "Was this allowed in the first place?" *Status:* not
+  built.
+
+### Integrity and deployment
+
+- **Ledger tail anchoring.** Record the latest hash outside the ledger, so
+  deleting the newest entries is detected. *Status:* not built.
+- **Read-back verification** for retries that re-plan from scratch. *Status:*
+  not built.
+- **Separate-process isolation.** Run the guardrail as its own process, so the
+  agent can't reach the ledger even by accident. *Status:* not built.
+
+### Evaluation
+
+- **User testing with real developers.** The biggest gap: every result so far
+  comes from hand-built scenarios. *Status:* not done.
+
+## Acknowledgements
+
+The design was sharpened by practitioner feedback on the LangChain forum and
+Reddit; the people credited above are among them.
