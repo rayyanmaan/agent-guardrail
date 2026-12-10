@@ -1,12 +1,5 @@
 # Sequence-aware agent guardrail
 
-> **Project status: stable, parked as of December 2026** (tagged `v0.1.0`).
-> It catches stale-fact and sequence failures: an action that goes through after
-> the facts it depended on changed, or a retry that fires an effect twice. It
-> does not judge whether a decision was legitimate in the first place (prompt
-> injection, poisoned tool results). Future work is collected in the
-> [design backlog](#design-backlog--future-work); none of it is scheduled.
-
 A local guardrail for AI agents that take irreversible actions. Right before an
 action takes effect, it checks two things:
 
