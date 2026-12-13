@@ -104,6 +104,12 @@ gives different numbers. Always
 read a catch / false-alarm pair together with both. `python run.py` prints the
 operating point above every set of rates.
 
+**These numbers come from the same cases the rules were tuned on.** The bound
+fields and the two canonical rules were added after seeing false alarms on
+these 15 legitimate cases, so the 0% is the result on cases the policy was
+shaped against, not on held-out cases. A held-out set is listed under
+[Evaluation](#evaluation).
+
 The full comparison as `run.py` prints it:
 
 ```
@@ -342,6 +348,33 @@ lines (`tools/*_tool.py`, see `guardrail/tool.py`) with `read`, `validate`,
 `dependencies`, `writes` and a conditional `apply`. The mailer was added this
 way without changing the core.
 
+## Related work
+
+The problem this guardrail handles is a time-of-check/time-of-use (TOCTOU) gap:
+the agent checks the facts when it decides, and uses them later, when the
+action takes effect. Both mechanisms build on well-known ideas.
+
+- **Recheck-before-effect is optimistic concurrency control.** Reading a value,
+  then writing only if it hasn't changed, is how compare-and-set works in
+  databases and how HTTP uses an `ETag` with an `If-Match` header. One reviewer
+  pointed out this framing, and the recheck is a version of it.
+- **Idempotency keys** follow the same idea as idempotency keys in payment
+  APIs: a retried request with the same key returns the first result and does
+  not act twice.
+
+What this project adds is the part built for agents:
+
+- Each tool declares which facts a decision relies on (its dependency set), so
+  the recheck compares only those facts, with limits per field, not a version
+  of the whole record. An unrelated change, such as an `updated_at` bump, does
+  not block.
+- Narrow, named equality rules (canonical folds and target convergence) decide
+  when a changed value still counts as the same, and every fold is audited.
+- Approvals can wait, for a human or a queue, and the recheck runs at the
+  moment of effect, however long the wait was.
+- Blocks come back to the agent as plain explanations and receipts, and every
+  decision is recorded in a hash-chained ledger.
+
 ## Known limits
 
 - **Disclosure by combination** isn't caught. It needs information-flow tracking.
@@ -450,6 +483,11 @@ practitioners reviewing the design.
 
 - **User testing with real developers.** The biggest gap: every result so far
   comes from hand-built scenarios. *Status:* not done.
+- **Held-out scenarios.** A set of scenarios written by someone else, such as
+  the practitioners who reviewed the design, with expected outcomes written
+  down first and run once without changing any rules. This would show whether
+  the 0% false-alarm rate holds beyond the cases it was tuned on.
+  *Status:* not done.
 
 ## Acknowledgements
 
