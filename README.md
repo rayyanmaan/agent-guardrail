@@ -407,6 +407,10 @@ practitioners reviewing the design.
 - **Approval age in the decision output.** Show how long the approval waited in
   `--explain`. *Status:* not built; the ledger already records the read time and
   each entry's timestamp, so this is a display change (virse_ai).
+- **Intent ids minted at proposal.** Mint the intent id when the action is
+  proposed, outside the model, and show it to the approver. A replay then
+  re-approves the same intent, and a second identical action needs its own
+  proposal and id (sefra, Zealynx, jptrp). *Status:* not built.
 
 ### Effects on external systems
 
@@ -424,6 +428,22 @@ practitioners reviewing the design.
   recheck, but this would make identity and freshness separate.
 - **Principal in the key.** The principal is the subject account the action
   runs for, not the approver (Zealynx). *Status:* not built.
+- **Closing the gap between the check and the call.** A check in the outbox
+  step still leaves a window before the downstream call. Where the API accepts
+  an idempotency key, an `If-Match` header or a version field, pass the approved
+  snapshot there too, so the provider rejects a stale write. Where it accepts
+  none of these, read the result back after the call and flag any mismatch for
+  a human (Zealynx). *Status:* not built; both tools here are local, and the
+  CRM's apply is already conditional.
+- **Narrowing amendments.** Let an approved action be amended only to narrow
+  it, such as a lower amount or an earlier deadline, and keep the same intent
+  with the amendment recorded and approved again, while anything that widens
+  it becomes a new intent (Zealynx). The amendment needs its own bound
+  revision, so the old approval can't authorize it. After the effect has
+  committed, a retry returns the original result, and any correction is a
+  separate, approved compensating action. If the original effect's outcome is
+  unknown, the amendment stays blocked until it's reconciled (jptrp).
+  *Status:* not built; today any change needs a new approval with a new key.
 
 ### Bounds and canonicalisation
 
